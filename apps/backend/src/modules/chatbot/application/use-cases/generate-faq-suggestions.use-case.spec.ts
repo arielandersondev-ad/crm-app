@@ -367,6 +367,37 @@ describe('GenerateFaqSuggestionsUseCase', () => {
     });
   });
 
+  it('envía consultas clínicas generales a Qwen y marca revisión prioritaria', async () => {
+    chatLogRepo.findRecentByTenant.mockResolvedValue([
+      makeLog({ question: '¿Qué tipo de enfermedades oculares existen?' }),
+    ]);
+    aiProvider.generateFaqSuggestions.mockResolvedValue(
+      JSON.stringify({
+        suggestions: [
+          {
+            group: 1,
+            sourceQuestionIndexes: [1],
+            question: '¿Qué enfermedades oculares existen?',
+            category: 'GENERAL',
+            suggestedAnswer: null,
+            reason: 'Consulta informativa sobre enfermedades oculares.',
+            needsHumanAnswer: true,
+            evidenceCount: 1,
+          },
+        ],
+      }),
+    );
+
+    const result = await useCase.execute('tenant-a', true);
+
+    expect(aiProvider.generateFaqSuggestions).toHaveBeenCalledTimes(1);
+    expect(result.suggestions[0]).toMatchObject({
+      priorityReview: true,
+      needsHumanAnswer: true,
+    });
+    expect(result.message).toContain('revisión prioritaria');
+  });
+
   it('no llama al proveedor cuando no hay preguntas relevantes', async () => {
     chatLogRepo.findRecentByTenant.mockResolvedValue([
       makeLog({

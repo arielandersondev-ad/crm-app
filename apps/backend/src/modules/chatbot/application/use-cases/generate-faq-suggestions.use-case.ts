@@ -236,23 +236,44 @@ export class GenerateFaqSuggestionsUseCase {
     );
 
     try {
-      const suggestions = this.responseValidator.validate(
-        rawResponse,
-        questions.map((question) => question.occurrences),
-        authorizedCategories,
-      );
+      const { suggestions, discarded } =
+        this.responseValidator.validateDetailed(
+          rawResponse,
+          questions.map((question) => question.occurrences),
+          authorizedCategories,
+        );
+
+      if (discarded.length > 0) {
+        console.warn('[FAQ VALIDATION] sugerencias descartadas:', discarded);
+      }
+
+      const messages: string[] = [];
+      if (responseContext.hasMore) {
+        messages.push(
+          `Se analizaron ${questions.length} preguntas únicas en este lote. Quedan ${responseContext.pendingQuestions} pendientes.`,
+        );
+      } else if (suggestions.length === 0) {
+        messages.push(NO_RELEVANT_QUESTIONS_MESSAGE);
+      }
+      const priorityCount = suggestions.filter(
+        (suggestion) => suggestion.priorityReview,
+      ).length;
+      if (priorityCount > 0) {
+        messages.push(
+          `${priorityCount} sugerencia(s) contienen contenido clínico y quedaron marcadas para revisión prioritaria.`,
+        );
+      }
+      if (discarded.length > 0) {
+        messages.push(
+          `Se descartaron ${discarded.length} sugerencia(s) generadas por la IA por contener datos sensibles, contenido fuera de temática o respuestas sin fuente institucional autorizada.`,
+        );
+      }
 
       return {
         ...responseContext,
         groupsDetected: suggestions.length,
         suggestions,
-        ...(responseContext.hasMore
-          ? {
-              message: `Se analizaron ${questions.length} preguntas únicas en este lote. Quedan ${responseContext.pendingQuestions} pendientes.`,
-            }
-          : suggestions.length === 0
-            ? { message: NO_RELEVANT_QUESTIONS_MESSAGE }
-            : {}),
+        ...(messages.length > 0 ? { message: messages.join(' ') } : {}),
       };
     } catch (error: unknown) {
       if (error instanceof InvalidFaqSuggestionsResponseError) {
@@ -436,11 +457,10 @@ export class GenerateFaqSuggestionsUseCase {
     ) {
       return 'PROMPT_INJECTION';
     }
-    if (
-      /\b(?:diagnostico|diagnosticar|sintoma|tratamiento|medicamento|dosis|receta\s+medica|enfermedad|infeccion|glaucoma|catarata|conjuntivitis|miopia|dioptria|fiebre|tos|sangra|vision\s+(?:borrosa|doble)|dolor\s+ocular|ojo\s+rojo|destellos?|manchas?\s+flotantes?)\b/.test(
-        normalized,
-      )
-    ) {
+    // Solo se excluyen síntomas personales. Las consultas clínicas
+    // informativas generales llegan a Qwen y su sugerencia se marca para
+    // revisión prioritaria en el validador.
+    if (this.sanitizer.describesPersonalSymptoms(raw)) {
       return 'CLINICAL';
     }
     if (

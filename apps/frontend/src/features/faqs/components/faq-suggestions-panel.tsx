@@ -10,6 +10,7 @@ import {
   Loader2,
   MessageSquareText,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -258,12 +259,19 @@ interface SuggestionCardProps {
 
 function SuggestionCard({ suggestion, position, onCopy }: SuggestionCardProps) {
   const answerAvailable = Boolean(suggestion.suggestedAnswer?.trim());
+  const priorityReview = suggestion.priorityReview === true;
 
   return (
-    <Card>
+    <Card className={priorityReview ? "border-destructive/60" : undefined}>
       <CardHeader>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="secondary">Sugerencia {position}</Badge>
+          {priorityReview && (
+            <Badge variant="destructive">
+              <ShieldAlert className="mr-1 inline size-3" />
+              Revisión prioritaria
+            </Badge>
+          )}
           <Badge variant="outline">
             {CATEGORY_LABELS[suggestion.category] ?? suggestion.category}
           </Badge>
@@ -278,7 +286,16 @@ function SuggestionCard({ suggestion, position, onCopy }: SuggestionCardProps) {
         <CardDescription>{suggestion.reason}</CardDescription>
       </CardHeader>
 
-      <CardContent>
+      <CardContent className="space-y-3">
+        {priorityReview && (
+          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+            <p>
+              {suggestion.priorityReviewReason ??
+                "Contiene contenido clínico. Debe ser revisada por un profesional antes de publicarse."}
+            </p>
+          </div>
+        )}
         <div className="rounded-lg bg-muted/60 p-4">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Respuesta sugerida

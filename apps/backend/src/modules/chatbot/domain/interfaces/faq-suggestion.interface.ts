@@ -44,6 +44,9 @@ export interface FaqSuggestion {
   reason: string;
   needsHumanAnswer: boolean;
   evidenceCount: number;
+  /** Calculado en backend: la sugerencia contiene contenido clínico. */
+  priorityReview: boolean;
+  priorityReviewReason: string | null;
 }
 
 export interface FaqSuggestionExcludedSummary {
