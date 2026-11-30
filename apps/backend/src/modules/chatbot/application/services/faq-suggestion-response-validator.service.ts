@@ -26,6 +26,16 @@ const REQUIRED_SUGGESTION_KEYS = [
   'evidenceCount',
 ] as const;
 
+export interface DiscardedFaqSuggestion {
+  group: number;
+  reason: string;
+}
+
+export interface FaqSuggestionValidationResult {
+  suggestions: FaqSuggestion[];
+  discarded: DiscardedFaqSuggestion[];
+}
+
 @Injectable()
 export class FaqSuggestionResponseValidator {
   constructor(private readonly sanitizer: FaqSuggestionSanitizer) {}
@@ -35,6 +45,26 @@ export class FaqSuggestionResponseValidator {
     questionCountOrOccurrences: number | number[],
     authorizedCategories: ReadonlySet<FaqSuggestionCategory>,
   ): FaqSuggestion[] {
+    return this.validateDetailed(
+      rawResponse,
+      questionCountOrOccurrences,
+      authorizedCategories,
+    ).suggestions;
+  }
+
+  /**
+   * Los errores estructurales (JSON, claves, índices, categoría) invalidan
+   * toda la respuesta. Los errores de contenido (datos sensibles, contenido
+   * fuera de temática o respuesta sin fuente autorizada) descartan solo esa
+   * sugerencia; si todas resultan descartadas, la respuesta completa se
+   * considera inválida. El contenido clínico no se descarta: se marca para
+   * revisión prioritaria.
+   */
+  validateDetailed(
+    rawResponse: string,
+    questionCountOrOccurrences: number | number[],
+    authorizedCategories: ReadonlySet<FaqSuggestionCategory>,
+  ): FaqSuggestionValidationResult {
     const questionOccurrences = Array.isArray(questionCountOrOccurrences)
       ? questionCountOrOccurrences
       : new Array(questionCountOrOccurrences).fill(1);
@@ -68,8 +98,10 @@ export class FaqSuggestionResponseValidator {
 
     const usedIndexes = new Set<number>();
     const usedGroups = new Set<number>();
+    const suggestions: FaqSuggestion[] = [];
+    const discarded: DiscardedFaqSuggestion[] = [];
 
-    return parsedSuggestions.map((candidate): FaqSuggestion => {
+    for (const candidate of parsedSuggestions) {
       if (
         !this.isPlainObject(candidate) ||
         !this.hasOnlyRequiredKeys(candidate)
@@ -97,8 +129,8 @@ export class FaqSuggestionResponseValidator {
         !Array.isArray(sourceQuestionIndexes) ||
         sourceQuestionIndexes.length === 0 ||
         typeof needsHumanAnswer !== 'boolean' ||
-        !this.isSafeText(question, 300) ||
-        !this.isSafeText(reason, 1_000) ||
+        !this.isNonEmptyText(question, 300) ||
+        !this.isNonEmptyText(reason, 1_000) ||
         !this.isAllowedCategory(category)
       ) {
         throw new InvalidFaqSuggestionsResponseError(
@@ -130,35 +162,67 @@ export class FaqSuggestionResponseValidator {
         expectedEvidenceCount += questionOccurrences[indexValue - 1] ?? 0;
       }
 
-      let validatedAnswer: string | null;
-      if (suggestedAnswer === null) {
-        validatedAnswer = null;
-      } else {
-        if (!this.isSafeText(suggestedAnswer, 2_000)) {
-          throw new InvalidFaqSuggestionsResponseError(
-            `la respuesta sugerida del grupo ${group} contiene texto no permitido`,
-          );
-        }
-        validatedAnswer = suggestedAnswer.trim();
+      let discardReason: string | null = null;
+      if (!this.isSafeText(question, 300) || !this.isSafeText(reason, 1_000)) {
+        discardReason = `la sugerencia del grupo ${group} contiene datos sensibles o contenido fuera de temática`;
+      } else if (
+        suggestedAnswer !== null &&
+        !this.isSafeText(suggestedAnswer, 2_000)
+      ) {
+        discardReason = `la respuesta sugerida del grupo ${group} contiene texto no permitido`;
+      } else if (
+        suggestedAnswer !== null &&
+        !authorizedCategories.has(category)
+      ) {
+        discardReason = `el grupo ${group} propone una respuesta sin una fuente institucional autorizada de la categoría ${category}`;
       }
 
-      if (suggestedAnswer !== null && !authorizedCategories.has(category)) {
-        throw new InvalidFaqSuggestionsResponseError(
-          `el grupo ${group} propone una respuesta sin una fuente institucional autorizada de la categoría ${category}`,
-        );
+      if (discardReason !== null) {
+        discarded.push({ group, reason: discardReason });
+        continue;
       }
 
-      return {
+      const validatedAnswer =
+        typeof suggestedAnswer === 'string' ? suggestedAnswer.trim() : null;
+
+      // El contenido clínico no se descarta: se conserva para que un humano
+      // lo revise con prioridad y nunca se publica sin esa revisión.
+      const priorityReview = [question, reason, validatedAnswer ?? ''].some(
+        (text) => this.sanitizer.containsClinicalContent(text),
+      );
+
+      suggestions.push({
         group,
         sourceQuestionIndexes: validatedIndexes,
         question: question.trim(),
         category,
         suggestedAnswer: validatedAnswer,
         reason: reason.trim(),
-        needsHumanAnswer: validatedAnswer === null ? true : needsHumanAnswer,
+        needsHumanAnswer:
+          validatedAnswer === null || priorityReview ? true : needsHumanAnswer,
         evidenceCount: expectedEvidenceCount,
-      };
-    });
+        priorityReview,
+        priorityReviewReason: priorityReview
+          ? 'Contiene contenido clínico. Debe ser revisada por un profesional antes de publicarse.'
+          : null,
+      });
+    }
+
+    if (suggestions.length === 0 && discarded.length > 0) {
+      throw new InvalidFaqSuggestionsResponseError(
+        discarded.map((item) => item.reason).join('; '),
+      );
+    }
+
+    return { suggestions, discarded };
+  }
+
+  private isNonEmptyText(value: unknown, maxLength: number): value is string {
+    return (
+      typeof value === 'string' &&
+      value.trim().length > 0 &&
+      value.length <= maxLength
+    );
   }
 
   private hasOnlyRequiredKeys(value: Record<string, unknown>): boolean {
@@ -180,7 +244,7 @@ export class FaqSuggestionResponseValidator {
         value,
       ) ||
       this.sanitizer.containsSensitiveData(value) ||
-      this.sanitizer.containsProhibitedContent(value)
+      this.sanitizer.containsNonClinicalProhibitedContent(value)
     ) {
       return false;
     }

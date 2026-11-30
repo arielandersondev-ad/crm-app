@@ -68,6 +68,8 @@ export interface FaqSuggestion {
   reason: string;
   needsHumanAnswer: boolean;
   evidenceCount: number;
+  priorityReview?: boolean;
+  priorityReviewReason?: string | null;
 }
 
 export interface FaqSuggestionExcludedSummary {

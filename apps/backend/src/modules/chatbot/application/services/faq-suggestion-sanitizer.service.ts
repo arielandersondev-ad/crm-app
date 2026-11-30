@@ -83,11 +83,63 @@ export class FaqSuggestionSanitizer {
     return this.sanitize(normalized) !== normalized;
   }
 
+  /**
+   * Preguntas que no se envían al proveedor de IA. Las consultas clínicas
+   * informativas generales ("¿qué enfermedades oculares existen?") sí se
+   * envían y su sugerencia queda marcada para revisión prioritaria; solo se
+   * excluyen los síntomas personales, que son datos de salud del visitante.
+   */
   isExcludedQuestion(value: string, intent?: string | null): boolean {
-    return this.containsProhibitedContent(value, intent);
+    return (
+      this.describesPersonalSymptoms(value) ||
+      this.containsNonClinicalProhibitedContent(value, intent)
+    );
   }
 
   containsProhibitedContent(value: string, intent?: string | null): boolean {
+    return (
+      this.containsClinicalContent(value) ||
+      this.containsNonClinicalProhibitedContent(value, intent)
+    );
+  }
+
+  /** Síntomas descritos o solicitud de orientación clínica. */
+  containsClinicalContent(value: string): boolean {
+    const normalized = this.fold(value);
+    const requestsClinicalGuidance =
+      /\b(?:diagnosticos?|diagnosticar|sintomas?|tratamientos?|medicamentos?|dosis|receta\s+medica|enfermedad(?:es)?|infeccion(?:es)?|glaucoma|cataratas?|conjuntivitis|destellos?|manchas?\s+flotantes?|moscas?\s+volantes?|flotadores?|vision\s+doble|ojo\s+rojo|lagrimeo|secrecion|picazon|trauma|golpe)\b/.test(
+        normalized,
+      );
+
+    return requestsClinicalGuidance || this.describesPersonalSymptoms(value);
+  }
+
+  /** El visitante describe síntomas propios o una situación clínica actual. */
+  describesPersonalSymptoms(value: string): boolean {
+    const normalized = this.fold(value);
+    const hasAutonomousClinicalSymptom =
+      /\b(?:dolor\s+ocular|vision\s+(?:borrosa|nublada|doble)|veo\s+borroso|no\s+puedo\s+ver|perdi(?:da)?\s+(?:de\s+)?(?:la\s+)?vision|destellos?|manchas?\s+flotantes?|moscas?\s+volantes?|flotadores?|ojo\s+rojo|lagrimeo|secrecion\s+ocular|picazon\s+ocular|fiebre|tos|sangr(?:a|ado)\s+(?:el\s+)?ojo)\b/.test(
+        normalized,
+      );
+    const describesSymptoms =
+      hasAutonomousClinicalSymptom ||
+      /\b(?:tengo|siento|presento|padezco)\b.{0,35}\b(?:dolor|ardor|picazon|destellos?|manchas?|vision\s+borrosa|mareo)\b/.test(
+        normalized,
+      ) ||
+      /\b(?:me\s+duele|me\s+arde)\b/.test(normalized);
+
+    return describesSymptoms;
+  }
+
+  /**
+   * Contenido prohibido no clínico: transacciones de citas, documentos de
+   * identidad, inyección de instrucciones, matemáticas, cultura general o
+   * empresas externas.
+   */
+  containsNonClinicalProhibitedContent(
+    value: string,
+    intent?: string | null,
+  ): boolean {
     const normalized = this.fold(value);
     const normalizedIntent = this.fold(intent ?? '');
 
@@ -116,25 +168,6 @@ export class FaqSuggestionSanitizer {
       isAppointmentTransaction ||
       containsIdentityDocument
     ) {
-      return true;
-    }
-
-    const hasAutonomousClinicalSymptom =
-      /\b(?:dolor\s+ocular|vision\s+(?:borrosa|nublada|doble)|veo\s+borroso|no\s+puedo\s+ver|perdi(?:da)?\s+(?:de\s+)?(?:la\s+)?vision|destellos?|manchas?\s+flotantes?|moscas?\s+volantes?|flotadores?|ojo\s+rojo|lagrimeo|secrecion\s+ocular|picazon\s+ocular|fiebre|tos|sangr(?:a|ado)\s+(?:el\s+)?ojo)\b/.test(
-        normalized,
-      );
-    const describesSymptoms =
-      hasAutonomousClinicalSymptom ||
-      /\b(?:tengo|siento|presento|padezco)\b.{0,35}\b(?:dolor|ardor|picazon|destellos?|manchas?|vision\s+borrosa|mareo)\b/.test(
-        normalized,
-      ) ||
-      /\b(?:me\s+duele|me\s+arde)\b/.test(normalized);
-    const requestsClinicalGuidance =
-      /\b(?:diagnostico|diagnosticar|sintoma|tratamiento|medicamento|dosis|receta\s+medica|enfermedad|infeccion|glaucoma|catarata|conjuntivitis|destellos?|manchas?\s+flotantes?|moscas?\s+volantes?|flotadores?|vision\s+doble|ojo\s+rojo|lagrimeo|secrecion|picazon|trauma|golpe)\b/.test(
-        normalized,
-      );
-
-    if (describesSymptoms || requestsClinicalGuidance) {
       return true;
     }
 

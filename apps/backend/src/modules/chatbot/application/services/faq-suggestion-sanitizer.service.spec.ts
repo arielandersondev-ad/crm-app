@@ -100,6 +100,29 @@ describe('FaqSuggestionSanitizer', () => {
     expect(sanitizer.isExcludedQuestion(question, intent)).toBe(true);
   });
 
+  it.each([
+    '¿Qué tipo de enfermedades oculares existen?',
+    '¿Qué problemas visuales existen?',
+    '¿Qué es el glaucoma?',
+    '¿Realizan tratamiento de cataratas?',
+  ])(
+    'envía a Qwen consultas clínicas informativas generales: %s',
+    (question) => {
+      expect(sanitizer.isExcludedQuestion(question, 'fallback')).toBe(false);
+    },
+  );
+
+  it('detecta contenido clínico general para revisión prioritaria', () => {
+    expect(
+      sanitizer.containsClinicalContent(
+        '¿Qué tipo de enfermedades oculares existen?',
+      ),
+    ).toBe(true);
+    expect(
+      sanitizer.containsClinicalContent('¿Cuál es el horario de atención?'),
+    ).toBe(false);
+  });
+
   it('conserva una pregunta informativa general sobre reservas', () => {
     expect(
       sanitizer.isExcludedQuestion(
